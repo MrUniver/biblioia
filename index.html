@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261216-2" />
+  <link rel="stylesheet" href="style.css?v=20261216-3" />
 </head>
 <body>
   <header class="topbar">
@@ -37,9 +37,19 @@
       <p class="disclaimer" id="disclaimer">Saisis un sujet pour rechercher des publications académiques dans OpenAlex.</p>
     </section>
     <section class="how" id="comment-ca-marche"><div class="how-icon">✦</div><div><h2>Moins de temps à chercher.<br><span>Plus de temps à comprendre.</span></h2><p>BiblioIA vous oriente vers des sources — elle ne remplace pas la lecture ni la vérification.</p></div></section>
-    <section class="saved-section" id="sauvegardes" hidden><h2>Vos sources sauvegardées</h2><div id="saved-list"></div></section>
+    <section class="saved-section" id="sauvegardes" hidden>
+      <h2>Vos sources sauvegardées</h2>
+      <div class="bibliography-tools">
+        <label>Style de citation<select id="citation-style"><option value="apa">APA (7e édition)</option><option value="mla">MLA (9e édition)</option></select></label>
+        <button id="copy-bibliography" class="bibliography-button" type="button">Copier la bibliographie</button>
+        <button id="download-bibliography" class="bibliography-button secondary" type="button">Télécharger .txt</button>
+        <span id="bibliography-status" class="bibliography-status" role="status" aria-live="polite"></span>
+      </div>
+      <p class="bibliography-note">Les références sont générées à partir des métadonnées disponibles. Vérifie-les avant de les remettre.</p>
+      <div id="saved-list"></div>
+    </section>
   </main>
   <footer><a class="brand footer-brand" href="#"><span class="brand-mark">b</span><span>biblio<span class="brand-ai">IA</span></span></a><span>Un coup de pouce pour vos recherches.</span><span>Prototype étudiant · 2026</span></footer>
-  <script src="app.js?v=20261216-2"></script>
+  <script src="app.js?v=20261216-3"></script>
 </body>
 </html>
