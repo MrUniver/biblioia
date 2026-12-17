@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: 20
       - name: Installer les dépendances
-        run: npm ci
+        run: npm install
       - name: Installer Chromium pour Playwright
         run: npx playwright install --with-deps chromium
       - name: Exécuter les tests du parcours de recherche
