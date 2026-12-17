@@ -62,7 +62,7 @@ test('les filtres type et accès libre mettent à jour les cartes et le compteur
   await expect(page.locator('.result-card')).toHaveCount(5);
   await page.locator('#oa-filter').check();
   await expect(page.locator('.result-card')).toHaveCount(0);
-  await expect(page.locator('#result-count')).toHaveText('0 résultat affiché');
+  await expect(page.locator('#result-count')).toHaveText('0 résultats affichés');
 });
 
 test('enregistre une source dans un nouveau dossier et la conserve dans localStorage', async ({ page }) => {
