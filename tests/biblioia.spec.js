@@ -1,0 +1,114 @@
+const { test, expect } = require('@playwright/test');
+
+const works = Array.from({ length: 10 }, (_, i) => ({
+  id: `https://openalex.org/W${i + 1}`,
+  display_name: `Publication ${i + 1}`,
+  publication_year: 2020 + (i % 7),
+  type: i % 2 ? 'article' : 'book',
+  authorships: [{ author: { display_name: `Auteur ${i + 1}` } }],
+  primary_location: { source: { display_name: 'Revue de test' }, landing_page_url: `https://example.org/${i + 1}` },
+  open_access: { is_oa: i % 2 === 0 },
+  abstract_inverted_index: { Étude: [0], numéro: [1], [String(i + 1)]: [2] },
+}));
+
+async function mockOpenAlex(page) {
+  const calls = [];
+  await page.route('https://api.openalex.org/works**', async route => {
+    const url = new URL(route.request().url());
+    calls.push(url);
+    const cursor = url.searchParams.get('cursor');
+    const isNext = cursor === 'cursor-page-2';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        meta: { count: 20, next_cursor: isNext ? null : 'cursor-page-2' },
+        results: isNext ? works.map((work, i) => ({ ...work, id: `${work.id}-next`, display_name: `Publication suivante ${i + 1}` })) : works,
+      }),
+    });
+  });
+  return calls;
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+});
+
+test('recherche, affiche les 10 premiers résultats et charge les 10 suivants', async ({ page }) => {
+  const calls = await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat et santé');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await expect(page.locator('.result-card')).toHaveCount(10);
+  await expect(page.locator('#loaded-count')).toContainText('10 publications chargées sur 20 trouvées');
+  await expect(page.locator('#load-more')).toBeVisible();
+  expect(calls[0].searchParams.get('search')).toBe('climat et santé');
+  expect(calls[0].searchParams.get('per_page')).toBe('10');
+
+  await page.locator('#load-more').click();
+  await expect(page.locator('.result-card')).toHaveCount(20);
+  await expect(page.locator('#loaded-count')).toContainText('20 publications chargées sur 20 trouvées');
+  expect(calls).toHaveLength(2);
+  expect(calls[1].searchParams.get('cursor')).toBe('cursor-page-2');
+});
+
+test('les filtres type et accès libre mettent à jour les cartes et le compteur', async ({ page }) => {
+  await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await expect(page.locator('.result-card')).toHaveCount(10);
+  await page.locator('#type-filter').selectOption('article');
+  await expect(page.locator('.result-card')).toHaveCount(5);
+  await page.locator('#oa-filter').check();
+  await expect(page.locator('.result-card')).toHaveCount(0);
+  await expect(page.locator('#result-count')).toContainText('0 résultat affiché');
+});
+
+test('enregistre une source dans un nouveau dossier et la conserve dans localStorage', async ({ page }) => {
+  await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await page.locator('.save-btn').first().click();
+  const dialog = page.locator('#save-dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.locator('#save-library-select').selectOption('__create');
+  await dialog.locator('#new-library-name').fill('Recherche climat');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toBeHidden();
+
+  const data = await page.evaluate(() => ({
+    saved: JSON.parse(localStorage.getItem('biblioia-saved')),
+    libraries: JSON.parse(localStorage.getItem('biblioia-libraries')),
+  }));
+  expect(data.saved).toHaveLength(1);
+  expect(data.saved[0].title).toBe('Publication 1');
+  expect(data.saved[0].libraryId).toMatch(/^lib-/);
+  expect(data.libraries.map(x => x.name)).toContain('Recherche climat');
+  await expect(page.locator('#saved-count')).toHaveText('1');
+});
+
+test('affiche une erreur récupérable quand l’API échoue', async ({ page }) => {
+  await page.route('https://api.openalex.org/works**', route => route.fulfill({ status: 503, body: 'Service indisponible' }));
+  await page.getByRole('searchbox').fill('recherche de test');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await expect(page.locator('#result-count')).toHaveText('Recherche indisponible');
+  await expect(page.locator('#results')).toContainText('Vérifie ta connexion et réessaie');
+  await expect(page.getByRole('button', { name: /rechercher/i })).toBeEnabled();
+});
+
+test('refuse les noms de dossiers en doublon sans enregistrer la source', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('biblioia-libraries', JSON.stringify([{ id: 'lib-existing', name: 'Recherche climat' }])));
+  await page.reload();
+  await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await page.locator('.save-btn').first().click();
+  const dialog = page.locator('#save-dialog');
+  await dialog.locator('#save-library-select').selectOption('__create');
+  const nameInput = dialog.locator('#new-library-name');
+  await nameInput.fill('Recherche climat');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(nameInput).toHaveJSProperty('validationMessage', 'Une bibliothèque porte déjà ce nom.');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('biblioia-saved') || '[]'))).toHaveLength(0);
+});
