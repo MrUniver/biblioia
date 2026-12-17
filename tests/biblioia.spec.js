@@ -30,6 +30,11 @@ async function mockOpenAlex(page) {
   return calls;
 }
 
+async function openSourcesWithSavedItems(page, items) {
+  await page.evaluate(items => localStorage.setItem('biblioia-saved', JSON.stringify(items)), items);
+  await page.goto('/sources.html');
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => localStorage.clear());
@@ -65,6 +70,69 @@ test('les filtres type et accès libre mettent à jour les cartes et le compteur
   await expect(page.locator('#result-count')).toHaveText('0 résultats affichés');
 });
 
+test('normalise les types OpenAlex et affiche leurs catégories en français', async ({ page }) => {
+  const typeSamples = [
+    ['article', 'Article scientifique'],
+    ['book', 'Livre'],
+    ['book-chapter', 'Chapitre de livre'],
+    ['dissertation', 'Mémoire / thèse'],
+    ['preprint', 'Prépublication'],
+    ['dataset', 'Jeu de données'],
+    ['type-inconnu', 'Autre publication'],
+  ];
+  await page.route('https://api.openalex.org/works**', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        meta: { count: typeSamples.length, next_cursor: null },
+        results: typeSamples.map(([type], i) => ({
+          id: `https://openalex.org/TYPE${i}`,
+          display_name: `Test type ${i}`,
+          type,
+          publication_year: 2024,
+          authorships: [],
+          primary_location: { source: { display_name: 'Source de test' } },
+          open_access: { is_oa: false },
+        })),
+      }),
+    });
+  });
+  await page.getByRole('searchbox').fill('types');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await expect(page.locator('.result-card')).toHaveCount(typeSamples.length);
+  for (const [, label] of typeSamples) {
+    await expect(page.locator('.result-type', { hasText: label })).toBeVisible();
+  }
+  await expect(page.locator('#type-filter option')).toHaveCount(7);
+});
+
+test('filtre Mes sources reconnaît les catégories de type actuelles et les anciens enregistrements', async ({ page }) => {
+  const items = [
+    { id: 'article', title: 'Article sauvegardé', type: 'Article scientifique', rawType: 'article' },
+    { id: 'book', title: 'Livre sauvegardé', type: 'Livre', rawType: 'book' },
+    { id: 'chapter', title: 'Chapitre sauvegardé', type: 'Chapitre de livre', rawType: 'book-chapter' },
+    { id: 'thesis', title: 'Thèse sauvegardée', type: 'Mémoire / thèse', rawType: 'dissertation' },
+    { id: 'preprint', title: 'Prépublication sauvegardée', type: 'Prépublication', rawType: 'preprint' },
+    { id: 'dataset', title: 'Jeu de données sauvegardé', type: 'Jeu de données', rawType: 'dataset' },
+    { id: 'legacy-article', title: 'Ancien article', type: 'Article scientifique' },
+  ];
+  await openSourcesWithSavedItems(page, items);
+
+  const list = page.locator('#saved-list');
+  await expect(list.locator('.saved-card')).toHaveCount(items.length);
+  const expected = [
+    ['article', 2], ['book', 1], ['book-chapter', 1],
+    ['dissertation', 1], ['preprint', 1], ['other', 1],
+  ];
+  for (const [value, count] of expected) {
+    await page.locator('#saved-type-filter').selectOption(value);
+    await expect(list.locator('.saved-card')).toHaveCount(count);
+  }
+  await page.locator('#saved-type-filter').selectOption('all');
+  await expect(list.locator('.saved-card')).toHaveCount(items.length);
+});
+
 test('enregistre une source dans un nouveau dossier et la conserve dans localStorage', async ({ page }) => {
   await mockOpenAlex(page);
   await page.getByRole('searchbox').fill('climat');
@@ -83,6 +151,8 @@ test('enregistre une source dans un nouveau dossier et la conserve dans localSto
   }));
   expect(data.saved).toHaveLength(1);
   expect(data.saved[0].title).toBe('Publication 1');
+  expect(data.saved[0].rawType).toBe('book');
+  expect(data.saved[0].typeGroup).toBe('book');
   expect(data.saved[0].libraryId).toMatch(/^lib-/);
   expect(data.libraries.map(x => x.name)).toContain('Recherche climat');
   await expect(page.locator('#saved-count')).toHaveText('1');
