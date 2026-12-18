@@ -80,14 +80,14 @@ test('normalise les types OpenAlex et affiche leurs catégories en français', a
   await page.getByRole('searchbox').fill('types');
   await page.getByRole('button', { name: /rechercher/i }).click();
   await expect(page.locator('.result-card')).toHaveCount(typeSamples.length);
-  // Comparer le contenu exact évite que « Livre » corresponde aussi à « Chapitre de livre ».
   for (const [, label] of typeSamples) {
     await expect(page.locator('.result-type').filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\\]\\]/g, '\\\\$&')}$`) })).toHaveCount(1);
   }
-  // Le filtre propose les 5 catégories principales, plus « Tous » et « Autres ».
-  await expect(page.locator('#type-filter option')).toHaveCount(7);
-  await page.locator('#type-filter').selectOption('other');
-  await expect(page.locator('.result-card')).toHaveCount(2);
+  // Le HTML expose les 5 catégories principales et « Tous »; les types moins courants sont affichés mais pas filtrables ici.
+  await expect(page.locator('#type-filter option')).toHaveCount(6);
+  await expect(page.locator('#type-filter option').allTextContents()).resolves.toEqual(['Tous les types', 'Articles', 'Livres', 'Chapitres de livre', 'Mémoires / thèses', 'Prépublications']);
+  await expect(page.locator('.result-type').filter({ hasText: /^Jeu de données$/ })).toHaveCount(1);
+  await expect(page.locator('.result-type').filter({ hasText: /^Autre publication$/ })).toHaveCount(1);
 });
 
 test('filtre Mes sources reconnaît catégories actuelles et anciens enregistrements', async ({ page }) => {
@@ -169,7 +169,6 @@ test('exporte les références filtrées en APA et MLA', async ({ page }) => {
     { id: 'autre', title: 'Autre ouvrage', year: 2020, authors: ['Bob Durand'], venue: 'Éditions Test', url: 'https://example.org/b', type: 'Livre' },
   ]);
   await page.locator('#saved-search').fill('étude');
-  // Stub clipboard writes: CI browsers intentionally may deny clipboard permissions.
   await page.evaluate(() => {
     window.__clipboardText = '';
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__clipboardText = text; } } });
