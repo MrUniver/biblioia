@@ -16,8 +16,7 @@ async function mockOpenAlex(page) {
   await page.route('https://api.openalex.org/works**', async route => {
     const url = new URL(route.request().url());
     calls.push(url);
-    const cursor = url.searchParams.get('cursor');
-    const isNext = cursor === 'cursor-page-2';
+    const isNext = url.searchParams.get('cursor') === 'cursor-page-2';
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -30,8 +29,11 @@ async function mockOpenAlex(page) {
   return calls;
 }
 
-async function openSourcesWithSavedItems(page, items) {
-  await page.evaluate(items => localStorage.setItem('biblioia-saved', JSON.stringify(items)), items);
+async function openSourcesWithSavedItems(page, items, libraries = []) {
+  await page.evaluate(({ items, libraries }) => {
+    localStorage.setItem('biblioia-saved', JSON.stringify(items));
+    localStorage.setItem('biblioia-libraries', JSON.stringify(libraries));
+  }, { items, libraries });
   await page.goto('/sources.html');
 }
 
@@ -50,7 +52,6 @@ test('recherche, affiche les 10 premiers résultats et charge les 10 suivants', 
   await expect(page.locator('#load-more')).toBeVisible();
   expect(calls[0].searchParams.get('search')).toBe('climat et santé');
   expect(calls[0].searchParams.get('per_page')).toBe('10');
-
   await page.locator('#load-more').click();
   await expect(page.locator('.result-card')).toHaveCount(20);
   await expect(page.locator('#loaded-count')).toContainText('20 publications chargées sur 20 trouvées');
@@ -71,43 +72,19 @@ test('les filtres type et accès libre mettent à jour les cartes et le compteur
 });
 
 test('normalise les types OpenAlex et affiche leurs catégories en français', async ({ page }) => {
-  const typeSamples = [
-    ['article', 'Article scientifique'],
-    ['book', 'Livre'],
-    ['book-chapter', 'Chapitre de livre'],
-    ['dissertation', 'Mémoire / thèse'],
-    ['preprint', 'Prépublication'],
-    ['dataset', 'Jeu de données'],
-    ['type-inconnu', 'Autre publication'],
-  ];
-  await page.route('https://api.openalex.org/works**', async route => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        meta: { count: typeSamples.length, next_cursor: null },
-        results: typeSamples.map(([type], i) => ({
-          id: `https://openalex.org/TYPE${i}`,
-          display_name: `Test type ${i}`,
-          type,
-          publication_year: 2024,
-          authorships: [],
-          primary_location: { source: { display_name: 'Source de test' } },
-          open_access: { is_oa: false },
-        })),
-      }),
-    });
-  });
+  const typeSamples = [['article', 'Article scientifique'], ['book', 'Livre'], ['book-chapter', 'Chapitre de livre'], ['dissertation', 'Mémoire / thèse'], ['preprint', 'Prépublication'], ['dataset', 'Jeu de données'], ['type-inconnu', 'Autre publication']];
+  await page.route('https://api.openalex.org/works**', async route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ meta: { count: typeSamples.length, next_cursor: null }, results: typeSamples.map(([type], i) => ({ id: `https://openalex.org/TYPE${i}`, display_name: `Test type ${i}`, type, publication_year: 2024, authorships: [], primary_location: { source: { display_name: 'Source de test' } }, open_access: { is_oa: false } })) }),
+  }));
   await page.getByRole('searchbox').fill('types');
   await page.getByRole('button', { name: /rechercher/i }).click();
   await expect(page.locator('.result-card')).toHaveCount(typeSamples.length);
-  for (const [, label] of typeSamples) {
-    await expect(page.locator('.result-type', { hasText: label })).toBeVisible();
-  }
+  for (const [, label] of typeSamples) await expect(page.locator('.result-type', { hasText: label })).toBeVisible();
   await expect(page.locator('#type-filter option')).toHaveCount(7);
 });
 
-test('filtre Mes sources reconnaît les catégories de type actuelles et les anciens enregistrements', async ({ page }) => {
+test('filtre Mes sources reconnaît catégories actuelles et anciens enregistrements', async ({ page }) => {
   const items = [
     { id: 'article', title: 'Article sauvegardé', type: 'Article scientifique', rawType: 'article' },
     { id: 'book', title: 'Livre sauvegardé', type: 'Livre', rawType: 'book' },
@@ -118,16 +95,11 @@ test('filtre Mes sources reconnaît les catégories de type actuelles et les anc
     { id: 'legacy-article', title: 'Ancien article', type: 'Article scientifique' },
   ];
   await openSourcesWithSavedItems(page, items);
-
   const list = page.locator('#saved-list');
   await expect(list.locator('.saved-card')).toHaveCount(items.length);
-  const expected = [
-    ['article', 2], ['book', 1], ['book-chapter', 1],
-    ['dissertation', 1], ['preprint', 1], ['other', 1],
-  ];
-  for (const [value, count] of expected) {
+  for (const [value, expected] of [['article', 2], ['book', 1], ['book-chapter', 1], ['dissertation', 1], ['preprint', 1], ['other', 1]]) {
     await page.locator('#saved-type-filter').selectOption(value);
-    await expect(list.locator('.saved-card')).toHaveCount(count);
+    await expect(list.locator('.saved-card')).toHaveCount(expected);
   }
   await page.locator('#saved-type-filter').selectOption('all');
   await expect(list.locator('.saved-card')).toHaveCount(items.length);
@@ -144,11 +116,7 @@ test('enregistre une source dans un nouveau dossier et la conserve dans localSto
   await dialog.locator('#new-library-name').fill('Recherche climat');
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(dialog).toBeHidden();
-
-  const data = await page.evaluate(() => ({
-    saved: JSON.parse(localStorage.getItem('biblioia-saved')),
-    libraries: JSON.parse(localStorage.getItem('biblioia-libraries')),
-  }));
+  const data = await page.evaluate(() => ({ saved: JSON.parse(localStorage.getItem('biblioia-saved')), libraries: JSON.parse(localStorage.getItem('biblioia-libraries')) }));
   expect(data.saved).toHaveLength(1);
   expect(data.saved[0].title).toBe('Publication 1');
   expect(data.saved[0].rawType).toBe('book');
@@ -156,6 +124,55 @@ test('enregistre une source dans un nouveau dossier et la conserve dans localSto
   expect(data.saved[0].libraryId).toMatch(/^lib-/);
   expect(data.libraries.map(x => x.name)).toContain('Recherche climat');
   await expect(page.locator('#saved-count')).toHaveText('1');
+});
+
+test('Mes sources recherche sans tenir compte des accents et du type', async ({ page }) => {
+  await openSourcesWithSavedItems(page, [
+    { id: 'a', title: 'Étude du climat', type: 'Article scientifique', authors: ['Émile Durand'], description: 'Résumé sur la biodiversité' },
+    { id: 'b', title: 'Sociologie numérique', type: 'Livre', authors: ['Alice Martin'], description: 'Étude des usages' },
+  ]);
+  const list = page.locator('#saved-list');
+  await page.locator('#saved-search').fill('emile');
+  await expect(list.locator('.saved-card')).toHaveCount(1);
+  await expect(list).toContainText('Étude du climat');
+  await page.locator('#saved-search').fill('biodiversite');
+  await expect(list.locator('.saved-card')).toHaveCount(1);
+  await page.locator('#saved-search').fill('aucun résultat');
+  await expect(list.locator('.saved-card')).toHaveCount(0);
+  await expect(page.locator('#empty-saved h2')).toHaveText('Aucune source trouvée');
+});
+
+test('déplace une source entre bibliothèques et persiste son classement', async ({ page }) => {
+  await openSourcesWithSavedItems(page, [{ id: 'source-1', title: 'Source à déplacer', type: 'Article scientifique', libraryId: 'lib-a' }], [
+    { id: 'lib-a', name: 'Dossier A' }, { id: 'lib-b', name: 'Dossier B' },
+  ]);
+  await page.locator('[data-library="lib-a"]').click();
+  const move = page.locator('.move-source');
+  await expect(move).toHaveValue('lib-a');
+  await move.selectOption('lib-b');
+  await expect(page.locator('.saved-card')).toHaveCount(0);
+  await expect(page.evaluate(() => JSON.parse(localStorage.getItem('biblioia-saved'))[0].libraryId)).resolves.toBe('lib-b');
+  await page.locator('[data-library="lib-b"]').click();
+  await expect(page.locator('.saved-card')).toHaveCount(1);
+  await expect(page.locator('.relevance')).toContainText('Dossier B');
+});
+
+test('exporte les références filtrées en APA et MLA', async ({ page }) => {
+  await openSourcesWithSavedItems(page, [
+    { id: 'apa', title: 'Étude importante.', year: 2024, authors: ['Alice Martin'], venue: 'Revue Exemple', url: 'https://example.org/a', type: 'Article scientifique' },
+    { id: 'autre', title: 'Autre ouvrage', year: 2020, authors: ['Bob Durand'], venue: 'Éditions Test', url: 'https://example.org/b', type: 'Livre' },
+  ]);
+  await page.locator('#saved-search').fill('étude');
+  await page.locator('#copy-bibliography').click();
+  await expect(page.locator('#bibliography-status')).toHaveText('Références copiées !');
+  const clipboardAfterApa = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clipboardAfterApa).toContain('Martin, A. (2024). Étude importante. Revue Exemple. https://example.org/a');
+  expect(clipboardAfterApa).not.toContain('Autre ouvrage');
+  await page.locator('#citation-style').selectOption('mla');
+  await page.locator('#copy-bibliography').click();
+  const clipboardAfterMla = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clipboardAfterMla).toContain('Alice Martin. “Étude importante.” Revue Exemple, 2024, https://example.org/a.');
+  expect(clipboardAfterMla).not.toContain('Autre ouvrage');
 });
 
 test('affiche une erreur récupérable quand l’API échoue', async ({ page }) => {
