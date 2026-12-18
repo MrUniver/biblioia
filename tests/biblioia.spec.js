@@ -81,7 +81,10 @@ test('normalise les types OpenAlex et affiche leurs catégories en français', a
   await page.getByRole('button', { name: /rechercher/i }).click();
   await expect(page.locator('.result-card')).toHaveCount(typeSamples.length);
   for (const [, label] of typeSamples) await expect(page.locator('.result-type', { hasText: label })).toBeVisible();
+  // Le filtre propose les 5 catégories principales, plus « Tous » et « Autres ».
   await expect(page.locator('#type-filter option')).toHaveCount(7);
+  await page.locator('#type-filter').selectOption('other');
+  await expect(page.locator('.result-card')).toHaveCount(2);
 });
 
 test('filtre Mes sources reconnaît catégories actuelles et anciens enregistrements', async ({ page }) => {
@@ -163,16 +166,21 @@ test('exporte les références filtrées en APA et MLA', async ({ page }) => {
     { id: 'autre', title: 'Autre ouvrage', year: 2020, authors: ['Bob Durand'], venue: 'Éditions Test', url: 'https://example.org/b', type: 'Livre' },
   ]);
   await page.locator('#saved-search').fill('étude');
+  // Stub clipboard writes: CI browsers intentionally may deny clipboard permissions.
+  await page.evaluate(() => {
+    window.__clipboardText = '';
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__clipboardText = text; } } });
+  });
   await page.locator('#copy-bibliography').click();
   await expect(page.locator('#bibliography-status')).toHaveText('Références copiées !');
-  const clipboardAfterApa = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboardAfterApa).toContain('Martin, A. (2024). Étude importante. Revue Exemple. https://example.org/a');
-  expect(clipboardAfterApa).not.toContain('Autre ouvrage');
+  let clipboard = await page.evaluate(() => window.__clipboardText);
+  expect(clipboard).toContain('Martin, A. (2024). Étude importante. Revue Exemple. https://example.org/a');
+  expect(clipboard).not.toContain('Autre ouvrage');
   await page.locator('#citation-style').selectOption('mla');
   await page.locator('#copy-bibliography').click();
-  const clipboardAfterMla = await page.evaluate(() => navigator.clipboard.readText());
-  expect(clipboardAfterMla).toContain('Alice Martin. “Étude importante.” Revue Exemple, 2024, https://example.org/a.');
-  expect(clipboardAfterMla).not.toContain('Autre ouvrage');
+  clipboard = await page.evaluate(() => window.__clipboardText);
+  expect(clipboard).toContain('Alice Martin. “Étude importante.” Revue Exemple, 2024, https://example.org/a.');
+  expect(clipboard).not.toContain('Autre ouvrage');
 });
 
 test('affiche une erreur récupérable quand l’API échoue', async ({ page }) => {
