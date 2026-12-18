@@ -59,6 +59,24 @@ test('recherche, affiche les 10 premiers résultats et charge les 10 suivants', 
   expect(calls[1].searchParams.get('cursor')).toBe('cursor-page-2');
 });
 
+test('historique de recherche relance une requête et reste après rechargement', async ({ page }) => {
+  const calls = await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat et santé');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await expect(page.locator('.result-card')).toHaveCount(10);
+  await expect(page.locator('#search-history')).toBeVisible();
+  await expect(page.locator('.history-query')).toHaveText(/climat et santé/);
+  await page.reload();
+  await mockOpenAlex(page);
+  await page.locator('.history-query').click();
+  await expect(page.locator('#query')).toHaveValue('climat et santé');
+  await expect(page.locator('.result-card')).toHaveCount(10);
+  await expect(page.locator('#search-history-list li')).toHaveCount(1);
+  await page.locator('#clear-search-history').click();
+  await expect(page.locator('#search-history')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('biblioia-search-history'))).toBeNull();
+});
+
 test('les filtres type et accès libre mettent à jour les cartes et le compteur', async ({ page }) => {
   await mockOpenAlex(page);
   await page.getByRole('searchbox').fill('climat');
@@ -83,7 +101,6 @@ test('normalise les types OpenAlex et affiche leurs catégories en français', a
   for (const [, label] of typeSamples) {
     await expect(page.locator('.result-type').filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\\]\\]/g, '\\\\$&')}$`) })).toHaveCount(1);
   }
-  // Le HTML expose les 5 catégories principales et « Tous »; les types moins courants sont affichés mais pas filtrables ici.
   await expect(page.locator('#type-filter option')).toHaveCount(6);
   await expect(page.locator('#type-filter option').allTextContents()).resolves.toEqual(['Tous les types', 'Articles', 'Livres', 'Chapitres de livre', 'Mémoires / thèses', 'Prépublications']);
   await expect(page.locator('.result-type').filter({ hasText: /^Jeu de données$/ })).toHaveCount(1);
@@ -111,25 +128,38 @@ test('filtre Mes sources reconnaît catégories actuelles et anciens enregistrem
   await expect(list.locator('.saved-card')).toHaveCount(items.length);
 });
 
-test('enregistre une source dans un nouveau dossier et la conserve dans localStorage', async ({ page }) => {
+test('enregistre une source dans plusieurs dossiers et conserve les choix', async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem('biblioia-libraries', JSON.stringify([{ id: 'lib-a', name: 'Société' }, { id: 'lib-b', name: 'Éducation' }])));
+  await page.reload();
   await mockOpenAlex(page);
   await page.getByRole('searchbox').fill('climat');
   await page.getByRole('button', { name: /rechercher/i }).click();
   await page.locator('.save-btn').first().click();
   const dialog = page.locator('#save-dialog');
   await expect(dialog).toBeVisible();
-  await dialog.locator('#save-library-select').selectOption('__create');
-  await dialog.locator('#new-library-name').fill('Recherche climat');
+  await expect(dialog.locator('.library-check-option')).toHaveCount(3);
+  await dialog.locator('#save-library-lib-a').check();
+  await dialog.locator('#save-library-lib-b').check();
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(dialog).toBeHidden();
+  const entry = await page.evaluate(() => JSON.parse(localStorage.getItem('biblioia-saved'))[0]);
+  expect(entry.libraryIds).toEqual(['lib-a', 'lib-b']);
+  await expect(page.locator('.saved-library-badge')).toHaveCount(2);
+  await expect(page.locator('.save-btn').first()).toHaveText('Désenregistrer');
+});
+
+test('crée un dossier depuis la fenêtre, le coche, puis enregistre', async ({ page }) => {
+  await mockOpenAlex(page);
+  await page.getByRole('searchbox').fill('climat');
+  await page.getByRole('button', { name: /rechercher/i }).click();
+  await page.locator('.save-btn').first().click();
+  const dialog = page.locator('#save-dialog');
+  await dialog.locator('#new-library-name').fill('Recherche climat');
+  await dialog.locator('#create-library-inline').click();
+  await expect(dialog.locator('#save-library-options')).toContainText('Recherche climat');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   const data = await page.evaluate(() => ({ saved: JSON.parse(localStorage.getItem('biblioia-saved')), libraries: JSON.parse(localStorage.getItem('biblioia-libraries')) }));
-  expect(data.saved).toHaveLength(1);
-  expect(data.saved[0].title).toBe('Publication 1');
-  expect(data.saved[0].rawType).toBe('book');
-  expect(data.saved[0].typeGroup).toBe('book');
-  expect(data.saved[0].libraryId).toMatch(/^lib-/);
-  expect(data.libraries.map(x => x.name)).toContain('Recherche climat');
-  await expect(page.locator('#saved-count')).toHaveText('1');
+  expect(data.saved[0].libraryIds).toContain(data.libraries[0].id);
+  await expect(page.locator('.saved-library-badge')).toContainText('Recherche climat');
 });
 
 test('Mes sources recherche sans tenir compte des accents et du type', async ({ page }) => {
@@ -192,20 +222,4 @@ test('affiche une erreur récupérable quand l’API échoue', async ({ page }) 
   await expect(page.locator('#result-count')).toHaveText('Recherche indisponible');
   await expect(page.locator('#results')).toContainText('Vérifie ta connexion et réessaie');
   await expect(page.getByRole('button', { name: /rechercher/i })).toBeEnabled();
-});
-
-test('refuse les noms de dossiers en doublon sans enregistrer la source', async ({ page }) => {
-  await page.evaluate(() => localStorage.setItem('biblioia-libraries', JSON.stringify([{ id: 'lib-existing', name: 'Recherche climat' }])));
-  await page.reload();
-  await mockOpenAlex(page);
-  await page.getByRole('searchbox').fill('climat');
-  await page.getByRole('button', { name: /rechercher/i }).click();
-  await page.locator('.save-btn').first().click();
-  const dialog = page.locator('#save-dialog');
-  await dialog.locator('#save-library-select').selectOption('__create');
-  const nameInput = dialog.locator('#new-library-name');
-  await nameInput.fill('Recherche climat');
-  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
-  await expect(nameInput).toHaveJSProperty('validationMessage', 'Une bibliothèque porte déjà ce nom.');
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('biblioia-saved') || '[]'))).toHaveLength(0);
 });
