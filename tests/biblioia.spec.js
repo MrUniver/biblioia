@@ -80,7 +80,10 @@ test('normalise les types OpenAlex et affiche leurs catégories en français', a
   await page.getByRole('searchbox').fill('types');
   await page.getByRole('button', { name: /rechercher/i }).click();
   await expect(page.locator('.result-card')).toHaveCount(typeSamples.length);
-  for (const [, label] of typeSamples) await expect(page.locator('.result-type', { hasText: label })).toBeVisible();
+  // Comparer le contenu exact évite que « Livre » corresponde aussi à « Chapitre de livre ».
+  for (const [, label] of typeSamples) {
+    await expect(page.locator('.result-type').filter({ hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\\]\\]/g, '\\\\$&')}$`) })).toHaveCount(1);
+  }
   // Le filtre propose les 5 catégories principales, plus « Tous » et « Autres ».
   await expect(page.locator('#type-filter option')).toHaveCount(7);
   await page.locator('#type-filter').selectOption('other');
